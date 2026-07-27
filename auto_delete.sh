@@ -7,24 +7,24 @@
 # reaches TRIGGER_PERCENT.
 #
 # Stops deleting when disk usage reaches TARGET_PERCENT.
+#
+# Missing capture or log directories are ignored.
 # =========================================================
 
 CAPTURES_PATH="/home/smartcam/Camera/Captures"
 LOGS_PATH="/home/smartcam/Logger/Master"
 
-# Filesystem to monitor
-CHECK_PATH="$CAPTURES_PATH"
+# Use "/" so disk usage can still be checked even if
+# CAPTURES_PATH or LOGS_PATH does not exist.
+CHECK_PATH="/"
 
-# Start cleanup at 98%
 TRIGGER_PERCENT=98
-
-# Stop cleanup at 90%
 TARGET_PERCENT=90
 
-# Check disk usage every 5 minutes
+# Check every 5 minutes
 CHECK_INTERVAL=300
 
-# Minimum directory depth that may be deleted
+# Minimum directory depth that can be deleted
 MIN_DEPTH=3
 
 
@@ -42,14 +42,10 @@ get_disk_usage() {
 }
 
 
-validate_number() {
+is_valid_number() {
     local value="$1"
 
-    if ! [[ "$value" =~ ^[0-9]+$ ]]; then
-        return 1
-    fi
-
-    return 0
+    [[ "$value" =~ ^[0-9]+$ ]]
 }
 
 
@@ -58,7 +54,7 @@ delete_oldest_directory() {
     local oldest_directory
 
     if [ ! -d "$base_path" ]; then
-        log_message "Directory not found: $base_path"
+        log_message "Directory does not exist, skipping: $base_path"
         return 1
     fi
 
@@ -69,7 +65,7 @@ delete_oldest_directory() {
             -printf '%T@ %p\0' 2>/dev/null |
         sort -z -n |
         head -z -n 1 |
-        cut -z -d ' ' -f 2- |
+        cut -z -d ' ' -f2- |
         tr -d '\0'
     )
 
@@ -78,7 +74,6 @@ delete_oldest_directory() {
         return 1
     fi
 
-    # Safety check: only delete directories inside the configured base path
     case "$oldest_directory" in
         "$base_path"/*)
             log_message "Deleting directory: $oldest_directory"
@@ -93,7 +88,7 @@ delete_oldest_directory() {
             ;;
 
         *)
-            log_message "Unsafe path detected. Deletion cancelled: $oldest_directory"
+            log_message "Unsafe path detected, skipping: $oldest_directory"
             return 1
             ;;
     esac
@@ -106,16 +101,15 @@ cleanup_storage() {
 
     current_usage=$(get_disk_usage)
 
-    if ! validate_number "$current_usage"; then
+    if ! is_valid_number "$current_usage"; then
         log_message "Failed to read disk usage for: $CHECK_PATH"
-        return 1
+        return
     fi
 
     log_message "Current disk usage: ${current_usage}%"
 
     if [ "$current_usage" -lt "$TRIGGER_PERCENT" ]; then
-        log_message "Disk usage is below ${TRIGGER_PERCENT}%. No cleanup required."
-        return 0
+        return
     fi
 
     log_message "Disk usage reached ${current_usage}%."
@@ -125,16 +119,27 @@ cleanup_storage() {
         deleted=0
 
         # Delete captures first
-        if delete_oldest_directory "$CAPTURES_PATH"; then
-            deleted=1
+        if [ -d "$CAPTURES_PATH" ]; then
+            if delete_oldest_directory "$CAPTURES_PATH"; then
+                deleted=1
+            fi
+        else
+            log_message "Captures directory does not exist, skipping: $CAPTURES_PATH"
+        fi
 
-        # If no capture directory is available, delete logs
-        elif delete_oldest_directory "$LOGS_PATH"; then
-            deleted=1
+        # Delete logs if no capture directory was deleted
+        if [ "$deleted" -eq 0 ]; then
+            if [ -d "$LOGS_PATH" ]; then
+                if delete_oldest_directory "$LOGS_PATH"; then
+                    deleted=1
+                fi
+            else
+                log_message "Logs directory does not exist, skipping: $LOGS_PATH"
+            fi
         fi
 
         if [ "$deleted" -eq 0 ]; then
-            log_message "No more directories can be deleted."
+            log_message "No directories are available for deletion."
             break
         fi
 
@@ -142,7 +147,7 @@ cleanup_storage() {
 
         current_usage=$(get_disk_usage)
 
-        if ! validate_number "$current_usage"; then
+        if ! is_valid_number "$current_usage"; then
             log_message "Failed to read disk usage after deletion."
             break
         fi
@@ -150,40 +155,45 @@ cleanup_storage() {
         log_message "Disk usage after deletion: ${current_usage}%"
     done
 
-    if [ "$current_usage" -le "$TARGET_PERCENT" ]; then
+    if is_valid_number "$current_usage" &&
+       [ "$current_usage" -le "$TARGET_PERCENT" ]; then
         log_message "Cleanup completed successfully."
         log_message "Final disk usage: ${current_usage}%"
     else
         log_message "Cleanup stopped."
-        log_message "Disk usage is still ${current_usage}%"
+        log_message "Current disk usage: ${current_usage}%"
     fi
 }
 
 
 validate_configuration() {
-    if [ ! -d "$CAPTURES_PATH" ]; then
-        echo "Captures directory not found:"
-        echo "$CAPTURES_PATH"
-        exit 1
-    fi
-
-    if [ ! -d "$LOGS_PATH" ]; then
-        echo "Logs directory not found:"
-        echo "$LOGS_PATH"
-        exit 1
-    fi
-
     if [ "$TARGET_PERCENT" -ge "$TRIGGER_PERCENT" ]; then
         echo "TARGET_PERCENT must be lower than TRIGGER_PERCENT."
         exit 1
+    fi
+
+    if [ "$TRIGGER_PERCENT" -gt 100 ] ||
+       [ "$TARGET_PERCENT" -lt 0 ]; then
+        echo "Disk percentage configuration is invalid."
+        exit 1
+    fi
+
+    if [ ! -d "$CAPTURES_PATH" ]; then
+        log_message "Warning: captures directory not found: $CAPTURES_PATH"
+    fi
+
+    if [ ! -d "$LOGS_PATH" ]; then
+        log_message "Warning: logs directory not found: $LOGS_PATH"
     fi
 }
 
 
 validate_configuration
 
-log_message "Automatic storage cleanup started."
-log_message "Monitored path: $CHECK_PATH"
+log_message "Automatic storage cleanup service started."
+log_message "Monitored filesystem: $CHECK_PATH"
+log_message "Captures path: $CAPTURES_PATH"
+log_message "Logs path: $LOGS_PATH"
 log_message "Cleanup trigger: ${TRIGGER_PERCENT}%"
 log_message "Cleanup target: ${TARGET_PERCENT}%"
 log_message "Check interval: ${CHECK_INTERVAL} seconds"
