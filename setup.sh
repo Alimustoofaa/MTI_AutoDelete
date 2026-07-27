@@ -26,6 +26,7 @@ echo "Installing automatic storage cleanup service..."
 echo
 echo "Script path : $SCRIPT_PATH"
 echo "Service user: $SERVICE_USER"
+echo "Service group: $SERVICE_GROUP"
 echo "Service file: $SERVICE_FILE"
 echo
 
@@ -42,11 +43,10 @@ sudo tee "$SERVICE_FILE" > /dev/null <<EOF
 [Unit]
 Description=Automatic Disk Storage Cleanup
 After=local-fs.target
-RequiresMountsFor=/home/smartcam/Camera/Captures /home/smartcam/Logger/Master
 
 [Service]
 Type=simple
-ExecStart=$SCRIPT_PATH
+ExecStart=/bin/bash $SCRIPT_PATH
 Restart=always
 RestartSec=10
 User=$SERVICE_USER
@@ -86,6 +86,9 @@ sudo systemctl restart "$SERVICE_NAME.service"
 
 if [ $? -ne 0 ]; then
     echo "Failed to start service."
+    echo
+    echo "Check service logs with:"
+    echo "sudo journalctl -u $SERVICE_NAME.service -n 50 --no-pager"
     exit 1
 fi
 
@@ -106,6 +109,9 @@ echo "sudo systemctl restart $SERVICE_NAME.service"
 echo
 echo "Stop service:"
 echo "sudo systemctl stop $SERVICE_NAME.service"
+echo
+echo "Disable service:"
+echo "sudo systemctl disable --now $SERVICE_NAME.service"
 echo
 
 sudo systemctl status "$SERVICE_NAME.service" --no-pager
